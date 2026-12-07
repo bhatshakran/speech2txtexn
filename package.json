@@ -1,0 +1,7 @@
+{
+  "name": "arabic-live", "version": "0.1.0", "private": true, "type": "module",
+  "description": "Personal Arabic speech-to-text Chrome extension",
+  "scripts": {"build": "node scripts/build.mjs", "test": "node --test tests/*.test.mjs"},
+  "dependencies": {"@huggingface/transformers": "4.3.2"},
+  "engines": {"node": ">=20"}
+}
