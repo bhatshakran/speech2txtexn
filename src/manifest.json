@@ -1,14 +1,43 @@
 {
   "manifest_version": 3,
   "name": "Arabic Live",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Private Arabic speech transcription from your microphone or a browser tab.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "activeTab", "tabCapture", "offscreen", "storage", "unlimitedStorage"],
-  "host_permissions": ["https://huggingface.co/*", "https://*.huggingface.co/*", "https://*.hf.co/*"],
-  "background": {"service_worker": "background.js", "type": "module"},
-  "action": {"default_title": "Open Arabic Live", "default_icon": {"16":"icons/icon16.png","32":"icons/icon32.png","128":"icons/icon128.png"}},
-  "icons": {"16":"icons/icon16.png","32":"icons/icon32.png","128":"icons/icon128.png"},
-  "side_panel": {"default_path": "panel.html"},
-  "content_security_policy": {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self';"}
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://huggingface.co/*",
+    "https://*.huggingface.co/*",
+    "https://*.hf.co/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open Arabic Live",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "128": "icons/icon128.png"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self';"
+  }
 }

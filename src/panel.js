@@ -2,8 +2,9 @@ import {formatClock,toText,toSrt} from './audio-utils.js';
 const $=id=>document.getElementById(id);
 const cmd=(type,extra={})=>chrome.runtime.sendMessage({to:'background',type,...extra});
 let state={phase:'idle',model:null,session:null,elapsed:0,partial:'',level:0}, source='mic', view='live', currentHistory=null, pending=false, lastKey='', toastTimer;
+let checkingGPU=false;
 const labels={idle:'Not ready',loading:'Loading model',ready:'Ready',starting:'Connecting audio',listening:'Listening',stopping:'Finishing transcript',error:'Needs attention'};
-const descriptions={voxtral:'Arabic-focused streaming model. Multi-GB first download; requires WebGPU and sufficient memory.','whisper-gpu':'Smaller multilingual model. Transcribes in five-second chunks with GPU acceleration.','whisper-cpu':'No GPU required. Chunked transcription may be slower than real time.'};
+const descriptions={auto:'Recommended: tries Whisper Small on WebGPU and automatically switches to CPU if GPU initialization fails.',voxtral:'Arabic-focused streaming model. Multi-GB first download; falls back to Whisper CPU on model or GPU failure.','whisper-gpu':'Smaller multilingual model. Transcribes in five-second chunks with GPU acceleration.','whisper-cpu':'No GPU required. Chunked transcription may be slower than real time.'};
 const modelLabel={voxtral:'Voxtral Arabic','whisper-gpu':'Whisper Small (GPU)','whisper-cpu':'Whisper Small (CPU)'};
 for(let i=0;i<33;i++)$('meter').append(document.createElement('i'));
 function notify(text){$('toast').textContent=text;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').textContent='',4000);}
@@ -14,11 +15,11 @@ function buildEntry(segment){const el=document.createElement('div');el.className
 function paint(){
   const phase=state.phase||'idle', busy=['loading','starting','listening','stopping'].includes(phase);
   $('status').dataset.phase=phase;$('statusText').textContent=labels[phase]||phase;$('timer').textContent=formatClock(state.elapsed);
-  $('model').disabled=busy||pending;$('prepare').disabled=busy||pending||(state.model===$('model').value&&phase==='ready');$('prepare').textContent=phase==='loading'?'Preparing…':state.model===$('model').value&&phase==='ready'?'Model ready':'Prepare model';
+  $('model').disabled=busy||pending;$('prepare').disabled=busy||pending||((state.requestedModel||state.model)===$('model').value&&Boolean(state.model)&&phase==='ready');$('prepare').textContent=phase==='loading'?'Preparing…':(state.requestedModel||state.model)===$('model').value&&Boolean(state.model)&&phase==='ready'?'Model ready':'Prepare model';
   $('release').disabled=pending||['idle','starting','listening','stopping'].includes(phase);$('release').textContent=phase==='loading'?'Cancel':'Unload';
   document.querySelectorAll('[data-source]').forEach(b=>b.disabled=busy||pending);
   $('micPermission').disabled=busy||pending;
-  const loaded=phase==='ready'&&state.model===$('model').value;
+  const loaded=phase==='ready'&&(state.requestedModel||state.model)===$('model').value&&Boolean(state.model);
   $('start').disabled=pending||(!loaded&&phase!=='listening');$('start').textContent=phase==='listening'?'Stop listening':phase==='stopping'?'Finishing…':'Start listening';
   const progress=state.progress;$('progressBox').hidden=phase!=='loading';
   if(phase==='loading'){
@@ -32,13 +33,20 @@ function paint(){
   const partial=state.partial||'';$('partial').hidden=!partial;$('partial').textContent=partial;
   const text=toText(segments);$('wordCount').textContent=`${(text+' '+partial).trim().split(/\s+/u).filter(Boolean).length} words`;
   $('copy').disabled=!text&&!partial;$('txt').disabled=!text;$('srt').disabled=!text;
+  const gpu=state.gpu;
+  $('gpuCheck').disabled=busy||pending||checkingGPU;$('gpuCheck').textContent=checkingGPU?'Checking…':'Check WebGPU';
+  $('gpuResult').textContent=gpu?(gpu.available?`WebGPU compute passed (42) · ${gpu.adapter?.description||gpu.adapter?.vendor||'adapter detected'}${gpu.adapter?.fallback?' · software/fallback adapter':''} · FP16 ${gpu.shaderF16?'supported':'not supported'}`:`WebGPU unavailable (${gpu.stage}): ${gpu.error}`):'GPU not checked yet.';
+  $('actualModel').hidden=!state.model;$('actualModel').textContent=state.model?'Active model: '+(modelLabel[state.model]||state.model):'';
+  $('modelWarning').hidden=!state.warning;$('modelWarning').textContent=state.warning||'';
   showError(state.error);updateModelHint();
 }
-async function run(type,extra={}){pending=true;paint();try{const r=await cmd(type,extra);if(!r?.ok)throw new Error(r?.error||'The extension engine did not respond. Reload the extension.');if(type==='release'){state={...state,phase:'idle',model:null,error:null,progress:null};}if(type==='status'){state=r.state||{...state,phase:'idle',model:null,progress:null};if(r.state?.model)$('model').value=r.state.model;}return r;}catch(e){state.error=e.message||String(e);return null;}finally{pending=false;paint();}}
+async function run(type,extra={}){pending=true;paint();try{const r=await cmd(type,extra);if(!r?.ok)throw new Error(r?.error||'The extension engine did not respond. Reload the extension.');if(type==='release'){state={...state,phase:'idle',model:null,requestedModel:null,warning:null,error:null,progress:null};}if(type==='status'){state=r.state||{...state,phase:'idle',model:null,progress:null};if(r.state?.requestedModel||r.state?.model)$('model').value=r.state.requestedModel||r.state.model;}return r;}catch(e){state.error=e.message||String(e);return null;}finally{pending=false;paint();}}
 $('model').onchange=()=>{chrome.storage.local.set({preferredModel:$('model').value});state.error=null;paint();};
 document.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>{chooseSource(b.dataset.source);chrome.storage.local.set({preferredSource:source});});
 $('prepare').onclick=()=>run('prepare',{model:$('model').value});
 $('release').onclick=()=>run('release');
+$('gpuCheck').onclick=async()=>{checkingGPU=true;paint();try{const r=await cmd('probe');if(!r?.ok)throw new Error(r?.error||'No diagnostic response');state.gpu=r.gpu;}catch(e){state.gpu={available:false,stage:'diagnostic worker',error:e.message};}finally{checkingGPU=false;paint();}};
+$('copyDiagnostics').onclick=()=>copy(JSON.stringify({version:chrome.runtime.getManifest().version,browser:navigator.userAgent,phase:state.phase,requested:state.requestedModel,active:state.model,stage:state.stage,progress:state.progress?.file,gpu:state.gpu,warning:state.warning,error:state.error},null,2));
 $('micPermission').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('permission.html')});
 $('start').onclick=async()=>{
   if(state.phase==='listening'){await run('stop');return;}

@@ -6,7 +6,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-call npm install
+call npm install --ignore-scripts
 if errorlevel 1 goto fail
 call npm test
 if errorlevel 1 goto fail

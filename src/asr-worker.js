@@ -1,31 +1,42 @@
-import {env, pipeline, VoxtralRealtimeProcessor, VoxtralRealtimeForConditionalGeneration, BaseStreamer} from './vendor/transformers.web.js';
+import {checkWebGPU} from './gpu-check.js';
+import {configureRuntime} from './runtime-config.js';
+let tf, stage='worker startup';
 import {RATE, rms} from './audio-utils.js';
 import {AudioQueue} from './queue.js';
-// Executable runtime assets are packaged locally; only weights/configs are fetched remotely.
-env.allowLocalModels=false;
-env.useBrowserCache=true;
-env.backends.onnx.wasm.wasmPaths=new URL('./vendor/',import.meta.url).href;
-env.backends.onnx.wasm.numThreads=1;
-env.backends.onnx.wasm.proxy=false;
 const VOXTRAL='onnx-community/Voxtral-Mini-4B-Realtime-Arabic-ONNX';
 const WHISPER='onnx-community/whisper-small';
 let selected,processor,model,recognizer,queue,running=false,failed=false;
 const post=(type,extra={})=>self.postMessage({type,...extra});
-function error(e){if(failed)return;failed=true;queue?.end();post('error',{error:e?.message||String(e)});}
+function error(e){if(failed)return;failed=true;queue?.end();post('error',{stage,error:`${stage}: ${e?.message||String(e)}`});}
 let lastProgress=0;
 const progress=p=>{if(p.status==='progress'&&Date.now()-lastProgress<150)return;lastProgress=Date.now();post('progress',{progress:{status:p.status,file:p.file||p.name||'Model',progress:p.progress,loaded:p.loaded,total:p.total}});};
 async function load(id){
   selected=id;
+  const setStage=(name)=>{stage=name;post('progress',{progress:{status:'init',file:name}});};
   if(id!=='whisper-cpu'){
-    if(!navigator.gpu||!await navigator.gpu.requestAdapter())throw new Error('WebGPU is not available. Select Whisper CPU, or enable graphics acceleration in Chrome.');
+    setStage('WebGPU compute check');
+    const gpu=await checkWebGPU();post('gpu',{gpu});
+    if(!gpu.available)throw new Error(gpu.error);
   }
+  setStage('Importing local Transformers.js runtime');
+  tf=await import('./vendor/transformers.web.js');
+  setStage('Configuring local ONNX Runtime');
+  const paths=configureRuntime(tf,new URL('./vendor/',import.meta.url));
+  for(const url of Object.values(paths)){
+    const response=await fetch(url,{method:'GET'});
+    if(!response.ok)throw new Error(`Missing runtime asset: ${url} (${response.status})`);
+    await response.body?.cancel();
+  }
+  setStage('Downloading and initializing '+id);
   if(id==='voxtral'){
+    const {VoxtralRealtimeProcessor,VoxtralRealtimeForConditionalGeneration}=tf;
+    if(!VoxtralRealtimeProcessor||!VoxtralRealtimeForConditionalGeneration||!tf.BaseStreamer)throw new Error('This Transformers.js build does not export the Voxtral streaming classes.');
     processor=await VoxtralRealtimeProcessor.from_pretrained(VOXTRAL,{progress_callback:progress});
     model=await VoxtralRealtimeForConditionalGeneration.from_pretrained(VOXTRAL,{device:'webgpu',dtype:'q4',progress_callback:progress});
   }else{
-    recognizer=await pipeline('automatic-speech-recognition',WHISPER,{device:id==='whisper-gpu'?'webgpu':'wasm',dtype:'q8',progress_callback:progress});
+    recognizer=await tf.pipeline('automatic-speech-recognition',WHISPER,{device:id==='whisper-gpu'?'webgpu':'wasm',dtype:'q8',progress_callback:progress});
   }
-  post('ready',{model:id});
+  stage='Transcription';post('ready',{model:id});
 }
 // Whisper uses short consecutive chunks (not a native streaming model).
 // Quiet blocks are skipped to reduce silence hallucinations. No text is translated.
@@ -83,7 +94,7 @@ async function voxtralLoop(q){
     }
     const tokens=[];let prompt=true;
     const decode=()=>{text=processor.tokenizer.decode(tokens,{skip_special_tokens:true});};
-    const streamer=new class extends BaseStreamer {
+    const streamer=new class extends tf.BaseStreamer {
       put(value){if(prompt){prompt=false;return;}tokens.push(...value[0]);if(Date.now()-lastEmit>120){decode();lastEmit=Date.now();post('partial',{text,end:(offset+lastProcessed)/RATE});}}
       end(){decode();}
     };
@@ -95,9 +106,11 @@ async function voxtralLoop(q){
     post('lag',{processed:offset/RATE});
   }
 }
+self.addEventListener('unhandledrejection',e=>{e.preventDefault();error(e.reason);});
 self.onmessage=({data:m})=>{
   try{
     switch(m.type){
+      case 'probe':checkWebGPU().then(gpu=>post('gpu',{gpu})).catch(error);break;
       case 'load':load(m.model).catch(error);break;
       case 'begin':
         if(running)throw new Error('Already running');
@@ -108,3 +121,5 @@ self.onmessage=({data:m})=>{
     }
   }catch(e){error(e);}
 };
+
+post('boot');

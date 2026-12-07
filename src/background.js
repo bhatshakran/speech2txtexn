@@ -32,6 +32,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         if(contexts.length) { try {return await sendEngine({type:'status'});} catch {} }
         return {ok:true,state:null};
       }
+      case 'probe': await ensureOffscreen(); return await sendEngine({type:'probe'});
       case 'prepare': await ensureOffscreen(); return await sendEngine({type:'prepare',model:msg.model});
       case 'start': {
         await ensureOffscreen();
